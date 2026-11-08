@@ -171,6 +171,10 @@ test/             tests for all of the above
 
 Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, test and preview your changes.
 
+## AI usage
+
+The changes in this fork (following the CloudCLI host's theme, the **Agents** tab name and header, and Workflow support) were written with an AI coding assistant. They are covered by `npm test` and were checked in the preview in light and dark themes, but treat what the tab shows as a guide, and check before you stop anything important.
+
 ## License
 
 [MIT](LICENSE)
