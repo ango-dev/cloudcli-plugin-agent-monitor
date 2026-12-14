@@ -92,6 +92,10 @@ const STRINGS = {
       antigravity: 'Stops this Antigravity turn and every process it started. cloudcli may show an error in that chat.',
     },
     stopShellHint: 'Stops this command and the processes it started.',
+    stopTurnHint: 'Stops this turn through CloudCLI, as its Stop button does, so the chat records a stop rather than an error.',
+    stopTaskHint: 'Stops this background task through CloudCLI, as the chat\'s stop for a task does.',
+    stoppedTurn: 'Stopped the turn through CloudCLI, as its Stop button does.',
+    stoppedTask: (id) => `Stopped task ${id} through CloudCLI.`,
     stopped: (pid) => `Stopped PID ${pid}.`,
     killed: (pid) => `PID ${pid} ignored SIGTERM and was killed.`,
     stopFailed: (message) => `Could not stop: ${message}`,
@@ -184,6 +188,10 @@ const STRINGS = {
       antigravity: '이 Antigravity 턴과 그 턴이 띄운 모든 프로세스를 중지합니다. cloudcli의 해당 채팅에 오류 메시지가 표시될 수 있습니다.',
     },
     stopShellHint: '이 명령과 이 명령이 띄운 프로세스를 중지합니다.',
+    stopTurnHint: 'CloudCLI의 중지 버튼과 같은 방식으로 이 턴을 중지합니다. 채팅에는 오류가 아니라 중지로 기록됩니다.',
+    stopTaskHint: 'CloudCLI 채팅의 작업 중지와 같은 방식으로 이 백그라운드 작업을 중지합니다.',
+    stoppedTurn: 'CloudCLI의 중지 버튼과 같은 방식으로 턴을 중지했습니다.',
+    stoppedTask: (id) => `CloudCLI에서 작업 ${id}를 중지했습니다.`,
     stopped: (pid) => `PID ${pid}를 중지했습니다.`,
     killed: (pid) => `PID ${pid}가 SIGTERM에 응답하지 않아 강제로 종료했습니다.`,
     stopFailed: (message) => `중지하지 못했습니다: ${message}`,
@@ -443,6 +451,48 @@ function displayPath(text, cwd, home) {
   return shortPath(text, home);
 }
 
+// ---- stopping through CloudCLI --------------------------------------------------
+
+// Host answers after which the tab signals the process instead: CloudCLI has nothing of its own to stop there.
+const SIGNAL_INSTEAD = new Set(['not_running', 'not_found']);
+
+/** The CloudCLI session a card belongs to, or null: Claude Code and Codex work CloudCLI started, with a session id. */
+function cloudcliSession(proc) {
+  if (!proc || proc.orphan || proc.origin !== 'cloudcli' || !proc.sessionId) return null;
+  return proc.agent === 'claude' || proc.agent === 'codex' ? { sessionId: proc.sessionId, provider: proc.agent } : null;
+}
+
+/**
+ * Whether Stop on this card or shell goes through CloudCLI: the host offers the action (CloudCLI hosts that predate
+ * it lack the function) and the item is a CloudCLI session's turn, or one of its background tasks.
+ */
+export function stopsThroughHost(api, proc, shell = null) {
+  if (!cloudcliSession(proc)) return false;
+  if (shell) return Boolean(shell.taskId) && typeof api?.stopBackgroundTask === 'function';
+  return typeof api?.stopSession === 'function';
+}
+
+/**
+ * Stops a CloudCLI session's turn with the host's `stopSession`, or one of its background tasks with
+ * `stopBackgroundTask`, so CloudCLI records a stop exactly as its own Stop button (or a task's stop) would, instead of
+ * a process that died. Returns the host's result, or null when the tab should signal instead: the item is not a
+ * CloudCLI session's, the host lacks the action, or CloudCLI has no such running turn or task.
+ */
+export async function stopThroughHost(api, proc, shell = null) {
+  if (!stopsThroughHost(api, proc, shell)) return null;
+  const { sessionId, provider } = cloudcliSession(proc);
+  let result;
+  try {
+    result = shell
+      ? await api.stopBackgroundTask(sessionId, shell.taskId, { provider })
+      : await api.stopSession(sessionId, { provider });
+  } catch {
+    return null;
+  }
+  if (!result || typeof result !== 'object' || SIGNAL_INSTEAD.has(result.status)) return null;
+  return result;
+}
+
 // ---- rendering ---------------------------------------------------------------
 
 /** ` am-enter` for a card, row or notice that was not on screen at the last update, so only new things animate. */
@@ -567,7 +617,7 @@ function workflowItem(view, run, cwd) {
     </li>`;
 }
 
-function shellItem(view, shell, agentNames) {
+function shellItem(view, proc, shell, agentNames) {
   const { t, now } = view;
   const owner = shell.agentId ? agentNames.get(shell.agentId) : null;
   let kind;
@@ -585,13 +635,14 @@ function shellItem(view, shell, agentNames) {
   const command = String(shell.command || '');
   const firstLine = command.split('\n').find((line) => line.trim()) || command;
   const confirming = view.state.confirm?.key === `shell:${shell.pid}`;
+  const hint = stopsThroughHost(view.api, proc, shell) ? t.stopTaskHint : t.stopShellHint;
   return `
     <li class="am-item${enter(view, `shell:${shell.pid}`)}">
       <span class="am-dot am-dot-shell"></span>
       <div class="am-item-body">
         <div class="am-line"><code class="am-cmd" title="${escapeHtml(command)}">${escapeHtml(firstLine)}</code></div>
         <div class="am-line am-sub">${meta}</div>
-        ${confirming ? `<div class="am-hint">${escapeHtml(t.stopShellHint)}</div>` : ''}
+        ${confirming ? `<div class="am-hint">${escapeHtml(hint)}</div>` : ''}
       </div>
       ${stopButton(view, 'shell', shell.pid)}
     </li>`;
@@ -662,7 +713,7 @@ function processCard(view, proc, home) {
   const shellSection = proc.shells.length
     ? `<div class="am-section">
         <div class="am-section-title">${escapeHtml(agent === 'claude' ? t.shells : t.commands)} <span>${escapeHtml(t.runningCount(proc.shells.length))}</span></div>
-        <ul class="am-list">${proc.shells.map((shell) => shellItem(view, shell, agentNames)).join('')}</ul>
+        <ul class="am-list">${proc.shells.map((shell) => shellItem(view, proc, shell, agentNames)).join('')}</ul>
       </div>`
     : '';
 
@@ -683,7 +734,7 @@ function processCard(view, proc, home) {
         ${proc.pid ? stopButton(view, 'process', proc.pid) : ''}
       </div>
       ${proc.orphan ? `<div class="am-hint">${escapeHtml(t.leftBehindHint(proc.ownerPid))}</div>` : ''}
-      ${confirming ? `<div class="am-hint">${escapeHtml(t.stopHint[agent] ?? t.stopProcessHint)}</div>` : ''}
+      ${confirming ? `<div class="am-hint">${escapeHtml(proc.status === 'working' && stopsThroughHost(view.api, proc) ? t.stopTurnHint : t.stopHint[agent] ?? t.stopProcessHint)}</div>` : ''}
       ${turnActivity ? `<div class="am-line am-now"><span class="am-label">${escapeHtml(t.now)}</span><span class="am-activity">${turnActivity}</span></div>` : ''}
       ${proc.lastPrompt && (proc.title || proc.orphan) ? `<div class="am-prompt" title="${escapeHtml(proc.lastPrompt)}"><b>${escapeHtml(t.lastPrompt)}</b>${escapeHtml(clip(proc.lastPrompt, 300))}</div>` : ''}
       ${proc.sessionId && !proc.transcriptFound ? `<div class="am-warn">${escapeHtml(t.noTranscript)}</div>` : ''}
@@ -832,6 +883,16 @@ function showNotice(view, type, text) {
   }, NOTICE_MS);
 }
 
+/** The card (and, for a shell, the shell) a Stop button belongs to, from the last snapshot. */
+function findStopTarget(data, kind, pid) {
+  for (const proc of data?.processes ?? []) {
+    if (kind === 'process' && proc.pid === pid) return { proc, shell: null };
+    const shell = kind === 'shell' ? proc.shells?.find((item) => item.pid === pid) : null;
+    if (shell) return { proc, shell };
+  }
+  return { proc: null, shell: null };
+}
+
 async function onStop(view, kind, pid) {
   const { state } = view;
   const key = `${kind}:${pid}`;
@@ -853,9 +914,17 @@ async function onStop(view, kind, pid) {
   state.stopping.add(key);
   render(view);
   try {
-    const result = await view.api.rpc('POST', '/stop', { kind, pid });
-    if (result?.ok) showNotice(view, 'ok', result.signal === 'SIGKILL' ? view.t.killed(pid) : view.t.stopped(pid));
-    else showNotice(view, 'error', view.t.stopFailed(result?.error || 'unknown error'));
+    // A CloudCLI session's turn or task stops the way CloudCLI's own Stop does; anything else is signalled.
+    const { proc, shell } = findStopTarget(state.data, kind, pid);
+    const hosted = await stopThroughHost(view.api, proc, shell);
+    if (hosted) {
+      if (hosted.ok) showNotice(view, 'ok', shell ? view.t.stoppedTask(shell.taskId) : view.t.stoppedTurn);
+      else showNotice(view, 'error', view.t.stopFailed(hosted.error || hosted.status || 'unknown error'));
+    } else {
+      const result = await view.api.rpc('POST', '/stop', { kind, pid });
+      if (result?.ok) showNotice(view, 'ok', result.signal === 'SIGKILL' ? view.t.killed(pid) : view.t.stopped(pid));
+      else showNotice(view, 'error', view.t.stopFailed(result?.error || 'unknown error'));
+    }
   } catch (error) {
     showNotice(view, 'error', view.t.stopFailed(error?.message || String(error)));
   } finally {

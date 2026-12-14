@@ -6,6 +6,8 @@ Notable changes to Agent Monitor. The format follows [Keep a Changelog](https://
 
 ### Added
 
+- Stop on a turn CloudCLI started (Claude Code or Codex) goes through CloudCLI's own stop, the host's `stopSession`, so the chat records a stopped turn instead of an error; Stop on a shell that is one of that session's background tasks uses the host's `stopBackgroundTask`. The tab feature-detects both and signals as before for work started elsewhere, for Antigravity, when CloudCLI has no such turn or task running, and on CloudCLI versions without them. A refusal or failure from CloudCLI is shown and no signal is sent. The confirmation hint says which of the two will happen.
+
 - Codex: `codex app-server` processes (one per CloudCLI turn), `codex exec` and the terminal UI, with the thread's project, last prompt, model and version from the rollout Codex has open, the tool call its turn is waiting on, its sub-agents with their nickname and current call, and the commands it runs, as background command sessions or as the call a thread waits on. Codex's MCP servers are left out. Stop sends Codex `SIGTERM`, on which it records the turn as interrupted and stops its commands, and then stops anything below it that survived.
 - Antigravity: `agy acp` turns with their project, whether permissions are bypassed, and the commands and processes agy started. Stop signals agy's process group, as CloudCLI does.
 - Commands a Codex or Antigravity process left running when it exited, under a *Left running by* card for its session, stoppable while they keep the pid and start time they had.

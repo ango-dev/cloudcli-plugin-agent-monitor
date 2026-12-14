@@ -63,14 +63,14 @@ git clone https://github.com/notetook/cloudcli-plugin-agent-monitor.git ~/.claud
 
 ## Requirements
 
-- **CloudCLI UI 1.25 or newer**, the first release with plugin backends. The plugin is most useful from 1.37.2, which keeps Claude processes open while their background work runs.
+- **CloudCLI UI 1.25 or newer**, the first release with plugin backends. The plugin is most useful from 1.37.2, which keeps Claude processes open while their background work runs. Stopping a CloudCLI turn as a clean stop needs a CloudCLI whose plugin API offers `stopSession` and `stopBackgroundTask` (the [ango-dev fork](https://github.com/ango-dev/claudecodeui) after 1.37.13); on older versions the tab signals the process instead.
 - **Claude Code** with subagent transcripts under `<session>/subagents/`. The transcript format is not documented; Agent Monitor was checked against 2.1.280.
 - **Codex** 0.177 or newer for thread details. Its rollout format is not documented; Agent Monitor was checked against a real `codex app-server` 0.177.4. Thread details need `/proc` (Linux) or `lsof` (macOS) to see which rollout files Codex has open; without them, Codex processes and their commands are still listed.
 - **Antigravity** (`agy`): processes and commands only. agy keeps its conversations to itself, so the tab shows the project a turn works in but not its session or prompt.
 - **Node.js 22 or newer**, which CloudCLI already requires.
 - **macOS or Linux** with `ps`. Minimal Linux images may need the `procps` package. Windows is not supported.
 
-Tested with CloudCLI UI 1.37.3 and Claude Code 2.1.280 on macOS 26.3 (Node.js 22.22), and in Debian 12 containers on arm64 with Node.js 22 and 24, including CloudCLI 1.37.3 running there. Codex and Antigravity support was tested in a CloudCLI 1.37.13 build on Linux (Node.js 22.23) with a real `codex app-server` 0.177.4 against a stand-in model, and with a stand-in `agy` started through CloudCLI's own Antigravity code, since the real agy needs a Google sign-in.
+Tested with CloudCLI UI 1.37.3 and Claude Code 2.1.280 on macOS 26.3 (Node.js 22.22), and in Debian 12 containers on arm64 with Node.js 22 and 24, including CloudCLI 1.37.3 running there. Codex and Antigravity support was tested in a CloudCLI 1.37.13 build on Linux (Node.js 22.23) with a real `codex app-server` 0.177.4 against a stand-in model, and with a stand-in `agy` started through CloudCLI's own Antigravity code, since the real agy needs a Google sign-in. Stopping through CloudCLI was tested in a CloudCLI 1.37.13 build with `stopSession`, against the same `codex app-server` and stand-in model: the chat showed *Turn interrupted*, the same frames and row as its own Stop button.
 
 ## Reading the tab
 
@@ -91,6 +91,8 @@ When CloudCLI runs a new turn while an older process is still finishing backgrou
 
 ## Stopping things
 
+**Through CloudCLI.** When a card is a turn CloudCLI started (Claude Code or Codex, tagged *cloudcli*), **Stop** asks CloudCLI to stop it with the host's `stopSession` action, the same stop as the chat's own Stop button: the chat shows the turn as stopped, not as an error, and CloudCLI handles its queue and notifications as it does for its Stop button. **Stop** on a shell that is one of that session's background tasks (it shows a *task* id) uses the host's `stopBackgroundTask`, the chat's stop for a task. The tab falls back to the signals below when CloudCLI has no such turn or task running (for example a process held open for background work after its turn ended), when the work was started outside CloudCLI (a terminal or an IDE), for Antigravity (agy does not share its session id), and on CloudCLI versions without these actions. If CloudCLI refuses (the session belongs to another signed-in user) or the stop fails, the tab says so and sends no signal.
+
 **Stop** on a process sends `SIGTERM` to that Claude process, then `SIGKILL` if it is still running 5 seconds later, and then stops any tool shells it left behind. Its background agents end with it. If CloudCLI started the process, CloudCLI may show an error in that chat, because from its side the Claude process died.
 
 **Stop** on a shell signals the shell's whole process group, so the command and everything it started end together. Claude sees the command fail.
@@ -101,7 +103,7 @@ When CloudCLI runs a new turn while an older process is still finishing backgrou
 
 **Stop** on a Codex or Antigravity command stops that command and what it started, and leaves the agent running: a command that leads its own process group is signalled as a group, anything else one process at a time.
 
-CloudCLI's own Stop button (`chat.abort`) and its per-task stop are not part of the plugin API, so the tab cannot use them and signals the processes instead.
+Without `stopSession` and `stopBackgroundTask` (older CloudCLI versions), the tab signals every process, including the ones CloudCLI started.
 
 All of these ask for a second click. Before sending any signal, the backend checks the target against a fresh process list: only Claude Code, Codex and Antigravity processes, the Bash shells Claude owns, commands running below Codex or Antigravity, and commands the tab saw such a process leave behind can be stopped. A left-behind command must still have the pid and start time it had, so a reused pid is never signalled. The plugin's own backend and CloudCLI's server are never signalled.
 
@@ -113,6 +115,7 @@ flowchart LR
   backend -- "ps, lsof or /proc" --> procs["Claude Code, Codex and agy<br/>processes and their commands"]
   backend -- "reads" --> files["~/.claude/sessions<br/>~/.claude/projects<br/>Codex rollouts"]
   backend -. "SIGTERM on Stop" .-> procs
+  tab -. "stopSession / stopBackgroundTask<br/>for CloudCLI's own turns" .-> host["CloudCLI<br/>(as its Stop button)"]
 ```
 
 | What | Where it comes from |
@@ -159,7 +162,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Claude Code, Codex and Antigravity. Cursor and OpenCode, which CloudCLI has turned off, are not shown.
 - Antigravity shows processes only: no session, prompt or tool calls, and no `background_commands_update` list, which agy sends to CloudCLI over its private connection. Commands are told apart only by being agy's direct children.
 - Codex sub-agents run inside the Codex process and cannot be stopped on their own; stop their commands, or the whole process.
-- Stopping by signal ends a CloudCLI turn as an error rather than as a stopped turn, until CloudCLI offers plugins its abort API.
+- Stopping by signal ends a CloudCLI turn as an error rather than as a stopped turn. This now happens only where the tab cannot stop through CloudCLI: Antigravity turns, CloudCLI versions without `stopSession`, and Claude processes kept open for background work after their turn (stop their background shells one at a time through CloudCLI, or the whole process by signal).
 - States are read from transcripts and can lag a refresh behind. An agent that stops without leaving a trace, for example because its process was killed, disappears once its process is gone; while the process lives, a long silence shows as *quiet* rather than as finished.
 - Finished agents are listed only for processes that are still running.
 
@@ -200,7 +203,7 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 
 ## AI usage
 
-The changes in this fork (following the CloudCLI host's theme, the **Agents** tab name and header, Workflow support, and Codex and Antigravity support) were written with an AI coding assistant. They are covered by `npm test` and were checked in the preview and in a CloudCLI build in light and dark themes, but treat what the tab shows as a guide, and check before you stop anything important.
+The changes in this fork (following the CloudCLI host's theme, the **Agents** tab name and header, Workflow support, Codex and Antigravity support, and stopping CloudCLI's turns through CloudCLI) were written with an AI coding assistant. They are covered by `npm test` and were checked in the preview and in a CloudCLI build in light and dark themes, but treat what the tab shows as a guide, and check before you stop anything important.
 
 ## License
 
