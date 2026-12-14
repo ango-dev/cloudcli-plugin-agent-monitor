@@ -94,6 +94,10 @@ const STRINGS = {
     stopShellHint: 'Stops this command and the processes it started.',
     stopTurnHint: 'Stops this turn through CloudCLI, as its Stop button does, so the chat records a stop rather than an error.',
     stopTaskHint: 'Stops this background task through CloudCLI, as the chat\'s stop for a task does.',
+    notFromCloudcli: 'Not started by CloudCLI',
+    notFromCloudcliHint: 'CloudCLI did not start this process. Stopping it ends work running outside CloudCLI.',
+    runsCloudcli: 'Runs CloudCLI',
+    runsCloudcliHint: 'CloudCLI runs under this process, so it cannot be stopped from here.',
     stoppedTurn: 'Stopped the turn through CloudCLI, as its Stop button does.',
     stoppedTask: (id) => `Stopped task ${id} through CloudCLI.`,
     stopped: (pid) => `Stopped PID ${pid}.`,
@@ -190,6 +194,10 @@ const STRINGS = {
     stopShellHint: '이 명령과 이 명령이 띄운 프로세스를 중지합니다.',
     stopTurnHint: 'CloudCLI의 중지 버튼과 같은 방식으로 이 턴을 중지합니다. 채팅에는 오류가 아니라 중지로 기록됩니다.',
     stopTaskHint: 'CloudCLI 채팅의 작업 중지와 같은 방식으로 이 백그라운드 작업을 중지합니다.',
+    notFromCloudcli: 'CloudCLI가 시작하지 않음',
+    notFromCloudcliHint: 'CloudCLI가 시작한 프로세스가 아닙니다. 중지하면 CloudCLI 밖에서 실행 중인 작업이 끝납니다.',
+    runsCloudcli: 'CloudCLI 실행 중',
+    runsCloudcliHint: 'CloudCLI가 이 프로세스 아래에서 실행되므로 여기서 중지할 수 없습니다.',
     stoppedTurn: 'CloudCLI의 중지 버튼과 같은 방식으로 턴을 중지했습니다.',
     stoppedTask: (id) => `CloudCLI에서 작업 ${id}를 중지했습니다.`,
     stopped: (pid) => `PID ${pid}를 중지했습니다.`,
@@ -503,6 +511,17 @@ function enter(view, key) {
 
 const trimSlash = (value) => String(value || '').replace(/[\\/]+$/, '');
 
+/** In place of Stop for a process CloudCLI runs under: it is never offered. */
+function protectedTag(view) {
+  const { t } = view;
+  return `<span class="am-tag" title="${escapeHtml(t.runsCloudcliHint)}">${escapeHtml(t.runsCloudcli)}</span>`;
+}
+
+/** Whether a card is for work CloudCLI did not start. */
+function notFromCloudcli(view, proc) {
+  return !proc.orphan && proc.origin !== 'cloudcli';
+}
+
 function stopButton(view, kind, rawPid) {
   const { t, state } = view;
   const pid = Number(rawPid);
@@ -635,7 +654,8 @@ function shellItem(view, proc, shell, agentNames) {
   const command = String(shell.command || '');
   const firstLine = command.split('\n').find((line) => line.trim()) || command;
   const confirming = view.state.confirm?.key === `shell:${shell.pid}`;
-  const hint = stopsThroughHost(view.api, proc, shell) ? t.stopTaskHint : t.stopShellHint;
+  const baseHint = stopsThroughHost(view.api, proc, shell) ? t.stopTaskHint : t.stopShellHint;
+  const hint = notFromCloudcli(view, proc) ? `${t.notFromCloudcliHint} ${baseHint}` : baseHint;
   return `
     <li class="am-item${enter(view, `shell:${shell.pid}`)}">
       <span class="am-dot am-dot-shell"></span>
@@ -644,7 +664,7 @@ function shellItem(view, proc, shell, agentNames) {
         <div class="am-line am-sub">${meta}</div>
         ${confirming ? `<div class="am-hint">${escapeHtml(hint)}</div>` : ''}
       </div>
-      ${stopButton(view, 'shell', shell.pid)}
+      ${shell.protected ? protectedTag(view) : stopButton(view, 'shell', shell.pid)}
     </li>`;
 }
 
@@ -670,6 +690,7 @@ function processCard(view, proc, home) {
     here ? `<span class="am-tag am-tag-here">${escapeHtml(here)}</span>` : '',
     proc.mode && t.mode[proc.mode] ? `<span class="am-tag">${escapeHtml(t.mode[proc.mode])}</span>` : '',
     proc.bypass ? `<span class="am-tag am-tag-risk">${escapeHtml(t.bypass)}</span>` : '',
+    notFromCloudcli(view, proc) ? `<span class="am-tag am-tag-risk" title="${escapeHtml(t.notFromCloudcliHint)}">${escapeHtml(t.notFromCloudcli)}</span>` : '',
     proc.cwd ? `<span title="${escapeHtml(proc.cwd)}">${escapeHtml(shortPath(proc.cwd, home))}</span>` : '',
     proc.orphan && proc.sessionId ? `<span class="am-mono" title="${escapeHtml(proc.sessionId)}">${escapeHtml(t.sessionShort(proc.sessionId))}</span>` : '',
     proc.pid ? `<span class="am-mono">PID ${Number(proc.pid)}</span>` : '',
@@ -731,10 +752,10 @@ function processCard(view, proc, home) {
           </div>
           <div class="am-meta">${meta}</div>
         </div>
-        ${proc.pid ? stopButton(view, 'process', proc.pid) : ''}
+        ${proc.pid ? (proc.protected ? protectedTag(view) : stopButton(view, 'process', proc.pid)) : ''}
       </div>
       ${proc.orphan ? `<div class="am-hint">${escapeHtml(t.leftBehindHint(proc.ownerPid))}</div>` : ''}
-      ${confirming ? `<div class="am-hint">${escapeHtml(proc.status === 'working' && stopsThroughHost(view.api, proc) ? t.stopTurnHint : t.stopHint[agent] ?? t.stopProcessHint)}</div>` : ''}
+      ${confirming ? `<div class="am-hint">${escapeHtml(`${notFromCloudcli(view, proc) ? `${t.notFromCloudcliHint} ` : ''}${proc.status === 'working' && stopsThroughHost(view.api, proc) ? t.stopTurnHint : t.stopHint[agent] ?? t.stopProcessHint}`)}</div>` : ''}
       ${turnActivity ? `<div class="am-line am-now"><span class="am-label">${escapeHtml(t.now)}</span><span class="am-activity">${turnActivity}</span></div>` : ''}
       ${proc.lastPrompt && (proc.title || proc.orphan) ? `<div class="am-prompt" title="${escapeHtml(proc.lastPrompt)}"><b>${escapeHtml(t.lastPrompt)}</b>${escapeHtml(clip(proc.lastPrompt, 300))}</div>` : ''}
       ${proc.sessionId && !proc.transcriptFound ? `<div class="am-warn">${escapeHtml(t.noTranscript)}</div>` : ''}
@@ -916,6 +937,8 @@ async function onStop(view, kind, pid) {
   try {
     // A CloudCLI session's turn or task stops the way CloudCLI's own Stop does; anything else is signalled.
     const { proc, shell } = findStopTarget(state.data, kind, pid);
+    // A process CloudCLI runs under is never signalled, even from a stale view.
+    if ((shell ?? proc)?.protected) throw new Error(view.t.runsCloudcliHint);
     const hosted = await stopThroughHost(view.api, proc, shell);
     if (hosted) {
       if (hosted.ok) showNotice(view, 'ok', shell ? view.t.stoppedTask(shell.taskId) : view.t.stoppedTurn);

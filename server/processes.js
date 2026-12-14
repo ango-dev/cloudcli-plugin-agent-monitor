@@ -347,6 +347,21 @@ export function descendantsOf(pid, children) {
   return found;
 }
 
+/**
+ * `pid` and every process above it, from a process list. These run the
+ * monitor (CloudCLI, and whatever started CloudCLI): stopping any of them
+ * would take CloudCLI down, so they are never offered or signalled.
+ */
+export function selfAndAncestors(pid, byPid) {
+  const found = new Set([pid]);
+  let proc = byPid.get(pid);
+  for (let depth = 0; proc && proc.ppid > 1 && depth < 64 && !found.has(proc.ppid); depth += 1) {
+    found.add(proc.ppid);
+    proc = byPid.get(proc.ppid);
+  }
+  return found;
+}
+
 /** Groups processes by parent pid. */
 export function childrenByParent(all) {
   const children = new Map();

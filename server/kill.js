@@ -102,6 +102,7 @@ export async function stopTarget(
     listProcesses = procs.listProcesses,
     graceMs = 5000,
     protectedPids = [process.pid, process.ppid],
+    selfPid = process.pid,
     isLeftBehind = () => false,
   } = {},
 ) {
@@ -110,6 +111,10 @@ export async function stopTarget(
 
   const all = await listProcesses();
   const byPid = new Map(all.map((proc) => [proc.pid, proc]));
+  // CloudCLI and everything it runs under (a terminal agent that started the server): stopping one stops CloudCLI.
+  const ancestors = procs.selfAndAncestors(selfPid, byPid);
+  if (ancestors.has(pid)) return { ok: false, code: 'protected', error: 'Refusing to stop a process CloudCLI runs under' };
+  protectedPids = [...new Set([...protectedPids, ...ancestors])];
   const target = byPid.get(pid);
   if (!target || target.zombie) return { ok: false, code: 'not_found', error: 'The process is no longer running' };
   const options = { graceMs, protectedPids, listProcesses };

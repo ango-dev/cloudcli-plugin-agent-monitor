@@ -105,7 +105,7 @@ When CloudCLI runs a new turn while an older process is still finishing backgrou
 
 Without `stopSession` and `stopBackgroundTask` (older CloudCLI versions), the tab signals every process, including the ones CloudCLI started.
 
-All of these ask for a second click. Before sending any signal, the backend checks the target against a fresh process list: only Claude Code, Codex and Antigravity processes, the Bash shells Claude owns, commands running below Codex or Antigravity, and commands the tab saw such a process leave behind can be stopped. A left-behind command must still have the pid and start time it had, so a reused pid is never signalled. The plugin's own backend and CloudCLI's server are never signalled.
+All of these ask for a second click. Before sending any signal, the backend checks the target against a fresh process list: only Claude Code, Codex and Antigravity processes, the Bash shells Claude owns, commands running below Codex or Antigravity, and commands the tab saw such a process leave behind can be stopped. A left-behind command must still have the pid and start time it had, so a reused pid is never signalled. The plugin's own backend, CloudCLI's server and every process above it (for example a Claude Code session in a terminal that started the server) are never signalled: their cards show *Runs CloudCLI* instead of **Stop**. A card for work CloudCLI did not start is tagged *Not started by CloudCLI*, and its confirmation says that stopping it ends work outside CloudCLI.
 
 ## How it works
 

@@ -387,3 +387,28 @@ test('classifyOrigin', () => {
   assert.equal(classifyOrigin({ ppid: 11 }, byPid, 99, 'something-new'), 'unknown');
   assert.equal(classifyOrigin({ ppid: 11 }, byPid, 99, null), 'unknown');
 });
+
+// The tab once offered to stop the very Claude Code that had started CloudCLI
+// (a terminal session running the server): stopping it takes CloudCLI down too.
+test('the processes CloudCLI runs under are marked protected, with their shells', async () => {
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-monitor-ancestors-'));
+  try {
+    const list = [
+      { pid: 700, ppid: 1, pgid: 700, startedAt: NOW - 90_000, cpu: 1, rssKb: 100_000, comm: 'claude', args: 'claude' },
+      shell(701, 700, 'npm run server', NOW - 60_000),
+      { pid: 702, ppid: 701, pgid: 701, startedAt: NOW - 59_000, cpu: 1, rssKb: 100_000, comm: 'node', args: 'node dist-server/server/index.js' },
+      { pid: 703, ppid: 702, pgid: 701, startedAt: NOW - 58_000, cpu: 0, rssKb: 10_000, comm: 'node', args: 'node server/index.js' },
+      { pid: 704, ppid: 702, pgid: 704, startedAt: NOW - 5000, cpu: 3, rssKb: 100_000, comm: 'claude', args: 'claude --output-format stream-json' },
+      shell(705, 700, 'sleep 100', NOW - 1000),
+    ];
+    const snapshot = await collector(configDir, { listProcesses: async () => list, hostPid: 702, selfPid: 703 }).snapshot({ now: NOW });
+    const byPid = new Map(snapshot.processes.map((proc) => [proc.pid, proc]));
+    assert.equal(byPid.get(700).protected, true);
+    assert.equal(byPid.get(700).origin, 'unknown');
+    assert.deepEqual(byPid.get(700).shells.map((item) => [item.pid, Boolean(item.protected)]).sort(), [[701, true], [705, false]]);
+    assert.equal(byPid.get(704).protected, undefined);
+    assert.equal(byPid.get(704).origin, 'cloudcli');
+  } finally {
+    fs.rmSync(configDir, { recursive: true, force: true });
+  }
+});

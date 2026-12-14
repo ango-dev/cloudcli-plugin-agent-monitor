@@ -183,3 +183,16 @@ test('only commands below an agent, or ones it left behind, can be stopped as co
   assert.equal(result.ok, true);
   assert.equal(await waitUntil(() => !isGroupAlive(stray.pid)), true);
 });
+
+test('the processes this server runs under are never stopped', { skip }, async () => {
+  // Pids far above anything running, so nothing real is ever signalled here.
+  const harness = 2 ** 22 - 7;
+  const host = 2 ** 22 - 6;
+  const list = [
+    { pid: harness, ppid: 1, pgid: harness, startedAt: Date.now() - 60_000, comm: 'claude', args: 'claude' },
+    { pid: host, ppid: harness, pgid: host, startedAt: Date.now() - 50_000, comm: 'node', args: 'node dist-server/server/index.js' },
+    { pid: process.pid, ppid: host, pgid: host, startedAt: Date.now() - 40_000, comm: 'node', args: 'node server/index.js' },
+  ];
+  const result = await stopTarget({ kind: 'process', pid: harness }, { listProcesses: async () => list, protectedPids: [] });
+  assert.equal(result.code, 'protected');
+});

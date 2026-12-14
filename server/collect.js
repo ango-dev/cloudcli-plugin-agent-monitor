@@ -218,6 +218,7 @@ export function createCollector(options = {}) {
     hostMarker: HOST_MARKER,
     configDir: claudeConfigDir(),
     hostPid: Number(process.env.AGENT_MONITOR_HOST_PID) || process.ppid,
+    selfPid: process.pid,
     platform: process.platform,
     home: os.homedir(),
     ...options,
@@ -524,6 +525,14 @@ export function createCollector(options = {}) {
     output.push(...(await others.collectCodex(scan)), ...(await others.collectAntigravity(scan)));
     output.push(...others.leftBehind(output, byPid, children));
     lastByPid = byPid;
+
+    // CloudCLI and what it runs under (a terminal agent that started the server) are never offered a Stop.
+    const ancestors = procs.selfAndAncestors(byPid.has(deps.selfPid) ? deps.selfPid : deps.hostPid, byPid);
+    ancestors.add(deps.hostPid);
+    for (const entry of output) {
+      if (entry.pid && ancestors.has(entry.pid)) entry.protected = true;
+      entry.shells = entry.shells.map((shell) => (ancestors.has(shell.pid) ? { ...shell, protected: true } : shell));
+    }
 
     output.sort((a, b) => (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || (b.startedAt ?? 0) - (a.startedAt ?? 0));
 
