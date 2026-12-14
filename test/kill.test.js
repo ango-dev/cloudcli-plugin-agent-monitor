@@ -64,7 +64,7 @@ const waitUntil = async (check, ms = 3000) => {
 test('stopping a process also stops the tool shells it leaves behind', { skip }, async () => {
   const { pid, shell } = await startFakeClaude();
   const result = await stopTarget({ kind: 'process', pid }, { graceMs: 3000 });
-  assert.deepEqual(result, { ok: true, kind: 'process', pid, signal: 'SIGTERM', exited: true, shellsStopped: 1 });
+  assert.deepEqual(result, { ok: true, kind: 'process', agent: 'claude', pid, signal: 'SIGTERM', exited: true, shellsStopped: 1 });
   assert.equal(isAlive(pid), false);
   assert.equal(await waitUntil(() => !isGroupAlive(shell)), true);
 });
@@ -82,7 +82,7 @@ test('a process that ignores SIGTERM is killed', { skip }, async () => {
 test('stopping a shell stops its whole process group and leaves Claude running', { skip }, async () => {
   const { pid, shell } = await startFakeClaude();
   const result = await stopTarget({ kind: 'shell', pid: shell }, { graceMs: 3000 });
-  assert.deepEqual(result, { ok: true, kind: 'shell', pid: shell, signal: 'SIGTERM', exited: true });
+  assert.deepEqual(result, { ok: true, kind: 'shell', agent: 'claude', pid: shell, signal: 'SIGTERM', exited: true });
   assert.equal(isGroupAlive(shell), false);
   assert.equal(isAlive(pid), true);
   process.kill(pid, 'SIGKILL');
@@ -113,4 +113,73 @@ test('targets are checked against what is actually running', { skip }, async () 
   assert.equal((await stopTarget({ kind: 'process', pid: 2 ** 22 + 12345 })).code, 'not_found');
   assert.equal(isAlive(pid), true);
   assert.equal(isAlive(shell), true);
+});
+
+// Stands in for `codex app-server` or `agy acp`: named like it, running commands below itself.
+// `detached` children lead a session of their own, the way Codex starts commands.
+const agentScript = path.join(tmp, 'fake-agent.mjs');
+fs.writeFileSync(
+  agentScript,
+  `import { spawn } from 'node:child_process';
+const own = spawn('/bin/sh', ['-c', 'sleep 60; echo own'], { detached: true, stdio: 'ignore' });
+const inGroup = spawn('/bin/sh', ['-c', 'sleep 61; echo group'], { stdio: 'ignore' });
+process.stdout.write(JSON.stringify({ own: own.pid, inGroup: inGroup.pid }) + '\\n');
+setInterval(() => {}, 1000);
+`,
+);
+
+async function startFakeAgent(name, mode, { detached = false } = {}) {
+  const child = spawn(process.execPath, [agentScript, mode], { argv0: name, detached, stdio: ['ignore', 'pipe', 'inherit'] });
+  const line = await new Promise((resolve, reject) => {
+    child.stdout.once('data', (data) => resolve(String(data)));
+    child.once('error', reject);
+  });
+  const pids = JSON.parse(line);
+  started.push(child.pid, pids.own, pids.inGroup);
+  return { pid: child.pid, ...pids };
+}
+
+test('stopping a Codex process also stops the commands it leaves running', { skip }, async () => {
+  const { pid, own, inGroup } = await startFakeAgent('codex', 'app-server');
+  const result = await stopTarget({ kind: 'process', pid }, { graceMs: 3000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.agent, 'codex');
+  assert.equal(result.signal, 'SIGTERM');
+  assert.equal(isAlive(pid), false);
+  assert.equal(await waitUntil(() => !isGroupAlive(own)), true, 'the command in its own session was stopped');
+  assert.equal(await waitUntil(() => !isAlive(inGroup)), true);
+});
+
+test('stopping a Codex command leaves Codex running', { skip }, async () => {
+  const { pid, own, inGroup } = await startFakeAgent('codex', 'app-server');
+  const result = await stopTarget({ kind: 'shell', pid: own }, { graceMs: 3000 });
+  assert.deepEqual(result, { ok: true, kind: 'shell', agent: 'codex', pid: own, signal: 'SIGTERM', exited: true });
+  assert.equal(isGroupAlive(own), false);
+  assert.equal(isAlive(pid), true);
+  assert.equal(isAlive(inGroup), true);
+  // Codex itself is not a command.
+  assert.equal((await stopTarget({ kind: 'shell', pid })).code, 'rejected');
+  process.kill(pid, 'SIGKILL');
+});
+
+test('stopping an Antigravity turn stops its process group and what left it', { skip }, async () => {
+  const { pid, own, inGroup } = await startFakeAgent('agy', 'acp', { detached: true });
+  const result = await stopTarget({ kind: 'process', pid }, { graceMs: 3000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.agent, 'antigravity');
+  assert.equal(isGroupAlive(pid), false);
+  assert.equal(await waitUntil(() => !isAlive(inGroup)), true);
+  assert.equal(await waitUntil(() => !isGroupAlive(own)), true);
+});
+
+test('only commands below an agent, or ones it left behind, can be stopped as commands', { skip }, async () => {
+  const stray = spawn('/bin/sh', ['-c', 'sleep 60'], { detached: true, stdio: 'ignore' });
+  started.push(stray.pid);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal((await stopTarget({ kind: 'shell', pid: stray.pid })).code, 'rejected');
+  assert.equal((await stopTarget({ kind: 'process', pid: stray.pid })).code, 'rejected');
+  assert.equal(isAlive(stray.pid), true);
+  const result = await stopTarget({ kind: 'shell', pid: stray.pid }, { graceMs: 3000, isLeftBehind: (proc) => proc.pid === stray.pid });
+  assert.equal(result.ok, true);
+  assert.equal(await waitUntil(() => !isGroupAlive(stray.pid)), true);
 });

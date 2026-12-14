@@ -22,15 +22,16 @@ export function mockStatus(now, includeFinished) {
       ownerPid: 48211,
     },
   ];
-  return {
+  const snapshot = {
     generatedAt: now,
     platform: 'darwin',
     hostPid: 39031,
     home: '/Users/dev',
     supported: true,
-    summary: { processes: 4, background: 2, working: 1, runningAgents: 5, workflows: 1, shells: 1 },
+    summary: null,
     processes: [
       {
+        agent: 'claude',
         pid: 48211,
         ppid: 39031,
         startedAt: ago(16 * MINUTE),
@@ -96,6 +97,7 @@ export function mockStatus(now, includeFinished) {
         ],
       },
       {
+        agent: 'claude',
         pid: 61248,
         ppid: 39031,
         startedAt: ago(14 * MINUTE),
@@ -159,6 +161,7 @@ export function mockStatus(now, includeFinished) {
         shells: [],
       },
       {
+        agent: 'claude',
         pid: 51877,
         ppid: 39031,
         startedAt: ago(2 * MINUTE),
@@ -198,6 +201,7 @@ export function mockStatus(now, includeFinished) {
         shells: [],
       },
       {
+        agent: 'claude',
         pid: 30544,
         ppid: 30102,
         startedAt: ago(3 * 60 * MINUTE + 12 * MINUTE),
@@ -220,6 +224,126 @@ export function mockStatus(now, includeFinished) {
         finishedWorkflowCount: 0,
         shells: [],
       },
+      {
+        agent: 'codex',
+        pid: 72514,
+        ppid: 39031,
+        startedAt: ago(4 * MINUTE),
+        cpu: 6.2,
+        rssKb: 96_000,
+        origin: 'cloudcli',
+        entrypoint: 'cloudcli',
+        version: '0.177.4',
+        mode: 'app-server',
+        bypass: false,
+        model: 'gpt-6.2-sol',
+        sessionId: '01a272ee-d25e-76f0-9439-067bb7742793',
+        cwd: '/Users/dev/code/shop-api',
+        title: null,
+        lastPrompt: 'Make the checkout e2e suite pass again and keep the preview server up.',
+        transcriptFound: true,
+        status: 'working',
+        turn: { state: 'active', outcome: null, at: ago(2 * SECOND), activity: { kind: 'tool', tools: [{ name: 'exec_command', detail: 'npx playwright test checkout' }] } },
+        agents: [
+          {
+            ownerPid: 72514,
+            id: '01a272ee-d2b5-7843-af37-995366e553c4',
+            description: 'Find which fixture leaks state between checkout tests',
+            nickname: 'Newton',
+            agentType: null,
+            shape: null,
+            depth: 1,
+            parentId: null,
+            model: 'gpt-6.2-sol',
+            startedAt: ago(3 * MINUTE),
+            lastActivityAt: ago(6 * SECOND),
+            state: 'running',
+            endedAt: null,
+            activity: { kind: 'tool', tools: [{ name: 'exec_command', detail: 'rg -n "beforeAll" tests/checkout' }] },
+          },
+        ],
+        finishedAgents: [],
+        finishedCount: 0,
+        workflows: [],
+        finishedWorkflowCount: 0,
+        shells: [
+          { pid: 72601, pgid: 72601, startedAt: ago(3 * MINUTE + 40 * SECOND), cpu: 1.1, command: 'npm run preview -- --port 4173', background: true, agentId: null, taskId: null, execSession: '92268' },
+          { pid: 72744, pgid: 72744, startedAt: ago(9 * SECOND), cpu: 48.2, command: 'npx playwright test checkout', background: false, agentId: null, taskId: null, execSession: null },
+        ],
+      },
+      {
+        agent: 'antigravity',
+        pid: 73020,
+        ppid: 39031,
+        startedAt: ago(48 * SECOND),
+        cpu: 12.4,
+        rssKb: 214_000,
+        origin: 'cloudcli',
+        entrypoint: null,
+        version: null,
+        mode: 'acp',
+        bypass: true,
+        sessionId: null,
+        cwd: '/Users/dev/code/landing-page',
+        title: null,
+        lastPrompt: null,
+        transcriptFound: false,
+        status: 'working',
+        turn: { state: 'active', outcome: null, at: null, activity: null },
+        agents: [],
+        finishedAgents: [],
+        finishedCount: 0,
+        workflows: [],
+        finishedWorkflowCount: 0,
+        shells: [
+          { pid: 73188, pgid: 73020, startedAt: ago(31 * SECOND), cpu: 22.5, command: 'npm run build && npx serve dist', background: null, kind: 'command', agentId: null, taskId: null, execSession: null },
+        ],
+      },
+      {
+        agent: 'codex',
+        orphan: true,
+        pid: null,
+        ownerPid: 70112,
+        ppid: null,
+        startedAt: ago(26 * MINUTE),
+        cpu: null,
+        rssKb: null,
+        origin: 'unknown',
+        entrypoint: null,
+        version: null,
+        sessionId: '01a2705c-90aa-7c1e-b6a1-2f0c7d33e9b4',
+        cwd: '/Users/dev/code/data-jobs',
+        title: null,
+        lastPrompt: 'Backfill last month of events into the warehouse.',
+        transcriptFound: true,
+        status: 'background',
+        turn: { state: 'done', outcome: 'exited', at: null, activity: null },
+        agents: [],
+        finishedAgents: [],
+        finishedCount: 0,
+        workflows: [],
+        finishedWorkflowCount: 0,
+        shells: [
+          { pid: 70240, pgid: 70240, startedAt: ago(25 * MINUTE), cpu: 97.3, command: 'python3 scripts/backfill.py --month 2026-11', background: true, agentId: null, taskId: null, execSession: '51904' },
+        ],
+      },
     ],
   };
+  const order = { background: 0, working: 1, idle: 2 };
+  snapshot.processes.sort((a, b) => order[a.status] - order[b.status] || (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const summary = { processes: 0, background: 0, working: 0, runningAgents: 0, workflows: 0, shells: 0, byAgent: { claude: 0, codex: 0, antigravity: 0 } };
+  for (const proc of snapshot.processes) {
+    if (!proc.orphan) {
+      summary.processes += 1;
+      summary.byAgent[proc.agent] += 1;
+    }
+    if (proc.status === 'background') summary.background += 1;
+    if (proc.status === 'working') summary.working += 1;
+    const runs = proc.workflows.filter((run) => run.state === 'running');
+    summary.runningAgents += proc.agents.length + runs.reduce((sum, run) => sum + run.agents.filter((agent) => agent.state === 'running').length, 0);
+    summary.workflows += runs.length;
+    summary.shells += proc.shells.length;
+  }
+  snapshot.summary = summary;
+  return snapshot;
 }

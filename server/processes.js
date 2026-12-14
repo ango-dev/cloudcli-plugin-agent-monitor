@@ -90,6 +90,96 @@ export function isClaudeProcess({ comm = '', args = '' }) {
   return /@anthropic-ai[\\/]claude-(?:code|agent-sdk)[\\/]cli\.m?js(?:\s|$)/.test(args);
 }
 
+/** Splits a `ps` command line into words. Paths with spaces split too, which is fine for the checks below. */
+function words(args) {
+  return String(args).trim().split(/\s+/).filter(Boolean);
+}
+
+const CODEX_BINARIES = new Set(['codex', 'codex.exe']);
+const CODEX_LAUNCHER = /@openai[\\/]codex[\\/]bin[\\/]codex\.js$/;
+// Subcommands that answer and exit without running an agent turn.
+const CODEX_UTILITY_COMMANDS = new Set([
+  'login', 'logout', 'mcp', 'completion', 'debug', 'apply', 'a', 'help', 'features', 'update', 'sandbox',
+  'generate-ts', 'generate-json-schema', 'cloud', 'responses-api-proxy', 'stdio-to-uds',
+]);
+const AGY_BINARIES = new Set(['agy', 'agy.exe']);
+const AGY_UTILITY_COMMANDS = new Set(['models', 'update', 'help', 'version', 'login', 'logout', 'install', 'uninstall']);
+const VERSION_FLAGS = new Set(['--version', '-V', '-v', '--help', '-h']);
+
+/**
+ * The words after the program name, or null when `args` does not start one of
+ * `binaries` (also when run as `node <launcher>`, for `launcher`).
+ */
+function argsAfter(args, binaries, launcher) {
+  const list = words(args);
+  if (!list.length) return null;
+  if (binaries.has(baseName(list[0]))) return list.slice(1);
+  if (launcher) {
+    // `node [flags] <launcher> ...`: the launcher must be the script Node runs, not an argument of another one.
+    const index = list.findIndex((word) => launcher.test(word));
+    if (index > 0 && list.slice(1, index).every((word) => word.startsWith('-'))) return list.slice(index + 1);
+  }
+  return null;
+}
+
+/**
+ * How a Codex CLI process was started: `app-server` (CloudCLI's chats and
+ * IDEs), `exec` (one-shot runs) or `cli` (the interactive terminal UI), or
+ * null for anything else, including Codex's own helpers such as the Linux
+ * sandbox and subcommands that exit at once (`codex login`, `codex --version`).
+ */
+export function codexMode({ args = '' }) {
+  const rest = argsAfter(args, CODEX_BINARIES, CODEX_LAUNCHER);
+  if (!rest) return null;
+  if (rest.some((word) => VERSION_FLAGS.has(word))) return null;
+  const sub = rest.find((word) => !word.startsWith('-'));
+  if (sub && CODEX_UTILITY_COMMANDS.has(sub)) return null;
+  if (sub === 'app-server') return rest.some((word) => CODEX_UTILITY_COMMANDS.has(word)) ? null : 'app-server';
+  if (sub === 'exec' || sub === 'e') return 'exec';
+  return 'cli';
+}
+
+/**
+ * How a Google Antigravity CLI process was started: `acp` (CloudCLI runs one
+ * `agy acp` per chat turn) or `cli` (the terminal UI), or null for anything
+ * else, including subcommands that exit at once (`agy models`, `agy --version`).
+ */
+export function antigravityMode({ args = '' }) {
+  const rest = argsAfter(args, AGY_BINARIES, null);
+  if (!rest) return null;
+  if (rest.some((word) => VERSION_FLAGS.has(word))) return null;
+  const sub = rest.find((word) => !word.startsWith('-'));
+  if (sub && AGY_UTILITY_COMMANDS.has(sub)) return null;
+  return rest.includes('acp') ? 'acp' : 'cli';
+}
+
+/** Which coding agent a process is: `claude`, `codex`, `antigravity`, or null. */
+export function agentOf(proc) {
+  if (isClaudeProcess(proc)) return 'claude';
+  if (codexMode(proc)) return 'codex';
+  if (antigravityMode(proc)) return 'antigravity';
+  return null;
+}
+
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'pwsh', 'powershell', 'powershell.exe', 'pwsh.exe', 'cmd.exe']);
+
+/** True when the process is a shell, by its program name (`/bin/bash -lc ...`, `-zsh`). */
+export function isShell({ args = '' }) {
+  const first = words(args)[0] || '';
+  return SHELLS.has(baseName(first).replace(/^-/, ''));
+}
+
+/**
+ * The command a process runs, for display: the script of `<shell> -c <script>`
+ * (or `-lc`), otherwise the whole command line.
+ */
+export function commandText({ args = '' }) {
+  const text = String(args).trim();
+  if (!isShell({ args: text })) return decodePsEscapes(text);
+  const match = /^\S+(?:\s+--?[a-zA-Z][a-zA-Z-]*)*?\s+-[a-zA-Z]*c\s+([\s\S]+)$/.exec(text);
+  return decodePsEscapes(match ? match[1] : text);
+}
+
 /** True for the shell Claude Code wraps around a Bash tool command. */
 export function isToolShell(args) {
   return /[\\/]shell-snapshots[\\/]snapshot-/.test(args);
@@ -178,6 +268,93 @@ export async function readCwd(pid, platform = process.platform) {
   }
   const out = await run(LSOF, ['-a', '-p', String(pid), '-d', 'cwd', '-Fpn'], { allowFailure: true }).catch(() => '');
   return parseLsofNames(out).get(pid) ?? null;
+}
+
+/**
+ * The session id of a process (Linux only; null elsewhere or when unknown).
+ * Codex starts each command it runs in a session of its own, which tells a
+ * command apart from the MCP servers it also starts.
+ */
+export function readSessionId(pid, platform = process.platform) {
+  if (platform !== 'linux') return null;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // pid (comm) state ppid pgrp session ...; comm may contain spaces and parentheses.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const sid = Number(fields[3]);
+    return Number.isInteger(sid) ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parses `lsof -F n` output into every file name it lists, per pid. */
+export function parseLsofFiles(text) {
+  const files = new Map();
+  let pid = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('p')) {
+      pid = Number(line.slice(1));
+      if (!files.has(pid)) files.set(pid, []);
+    } else if (line.startsWith('n') && pid !== null) {
+      files.get(pid).push(line.slice(1));
+    }
+  }
+  return files;
+}
+
+/** The files each process has open, as paths. Gone or foreign processes are left out. */
+export async function readOpenFiles(pids, platform = process.platform) {
+  if (!pids.length) return new Map();
+  if (platform === 'linux') {
+    const files = new Map();
+    for (const pid of pids) {
+      let fds;
+      try {
+        fds = fs.readdirSync(`/proc/${pid}/fd`);
+      } catch {
+        continue;
+      }
+      const paths = [];
+      for (const fd of fds) {
+        try {
+          const target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`);
+          if (target.startsWith('/')) paths.push(target);
+        } catch {
+          // Closed meanwhile.
+        }
+      }
+      files.set(pid, paths);
+    }
+    return files;
+  }
+  const out = await run(LSOF, ['-a', '-p', pids.join(','), '-d', '^txt,^mem,^cwd,^rtd', '-Fpn'], { allowFailure: true }).catch(() => '');
+  return parseLsofFiles(out);
+}
+
+/** Every process below `pid` in the tree, nearest first. */
+export function descendantsOf(pid, children) {
+  const found = [];
+  const queue = [...(children.get(pid) || [])];
+  const seen = new Set([pid]);
+  while (queue.length) {
+    const proc = queue.shift();
+    if (seen.has(proc.pid)) continue;
+    seen.add(proc.pid);
+    found.push(proc);
+    queue.push(...(children.get(proc.pid) || []));
+  }
+  return found;
+}
+
+/** Groups processes by parent pid. */
+export function childrenByParent(all) {
+  const children = new Map();
+  for (const proc of all) {
+    if (!children.has(proc.ppid)) children.set(proc.ppid, []);
+    children.get(proc.ppid).push(proc);
+  }
+  return children;
 }
 
 /**

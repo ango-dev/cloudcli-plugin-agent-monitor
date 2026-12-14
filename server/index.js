@@ -62,7 +62,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/stop') {
       const body = await readBody(req);
-      const result = await stopTarget({ kind: body.kind, pid: Number(body.pid) });
+      const result = await stopTarget({ kind: body.kind, pid: Number(body.pid) }, { isLeftBehind: collector.isLeftBehind });
       send(res, 200, result);
       return;
     }

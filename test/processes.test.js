@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  agentOf,
+  antigravityMode,
+  codexMode,
+  commandText,
   decodePsEscapes,
+  isShell,
+  parseLsofFiles,
   extractShellCommand,
   isClaudeProcess,
   isToolShell,
@@ -114,4 +120,54 @@ test('parseLsofNames reads lsof field output', () => {
   const names = parseLsofNames('p73485\nf1\nn/private/tmp/claude-501/x/tasks/b7xk2m9qp.output\np73517\nf1\nnpipe\n');
   assert.equal(names.get(73485), '/private/tmp/claude-501/x/tasks/b7xk2m9qp.output');
   assert.equal(names.get(73517), 'pipe');
+});
+
+const CODEX = '/srv/app/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex';
+
+test('codexMode recognises Codex agents and skips its helpers and one-off commands', () => {
+  assert.equal(codexMode({ args: `${CODEX} app-server` }), 'app-server');
+  assert.equal(codexMode({ args: 'node /srv/app/node_modules/@openai/codex/bin/codex.js app-server' }), 'app-server');
+  assert.equal(codexMode({ args: '/opt/homebrew/bin/codex exec --skip-git-repo-check fix it' }), 'exec');
+  assert.equal(codexMode({ args: 'codex' }), 'cli');
+  assert.equal(codexMode({ args: 'codex resume --last' }), 'cli');
+
+  assert.equal(codexMode({ args: 'codex --version' }), null);
+  assert.equal(codexMode({ args: 'codex login' }), null);
+  assert.equal(codexMode({ args: `${CODEX} app-server generate-ts --out /tmp/x` }), null);
+  assert.equal(codexMode({ args: '/usr/local/bin/codex-linux-sandbox --sandbox-policy x -- bash -c ls' }), null);
+  assert.equal(codexMode({ args: 'node /srv/app/plugins/cloudcli-plugin-codex-usage/server.js' }), null);
+  assert.equal(codexMode({ args: 'node --no-warnings /srv/app/node_modules/@openai/codex/bin/codex.js exec hi' }), 'exec');
+  assert.equal(codexMode({ args: 'node drive.mjs /srv/app/node_modules/@openai/codex/bin/codex.js app-server' }), null);
+});
+
+test('antigravityMode recognises agy turns and skips one-off commands', () => {
+  assert.equal(antigravityMode({ args: '/home/me/.local/bin/agy acp' }), 'acp');
+  assert.equal(antigravityMode({ args: 'agy acp --dangerously-skip-permissions' }), 'acp');
+  assert.equal(antigravityMode({ args: 'agy' }), 'cli');
+  assert.equal(antigravityMode({ args: 'agy models' }), null);
+  assert.equal(antigravityMode({ args: 'agy --version' }), null);
+  assert.equal(antigravityMode({ args: 'node agy-helper.js acp' }), null);
+});
+
+test('agentOf names the agent a process belongs to', () => {
+  assert.equal(agentOf({ comm: 'claude', args: 'claude --resume x' }), 'claude');
+  assert.equal(agentOf({ comm: 'codex', args: `${CODEX} app-server` }), 'codex');
+  assert.equal(agentOf({ comm: 'agy', args: 'agy acp' }), 'antigravity');
+  assert.equal(agentOf({ comm: 'node', args: 'node dist-server/server/index.js' }), null);
+});
+
+test('isShell and commandText show what a command runs', () => {
+  assert.equal(isShell({ args: '/bin/bash -lc npm test' }), true);
+  assert.equal(isShell({ args: '-zsh' }), true);
+  assert.equal(isShell({ args: 'sleep 700' }), false);
+  assert.equal(commandText({ args: '/bin/bash -c sleep 600 && echo done' }), 'sleep 600 && echo done');
+  assert.equal(commandText({ args: '/bin/bash -lc npm run dev' }), 'npm run dev');
+  assert.equal(commandText({ args: 'bash --noprofile -c make all' }), 'make all');
+  assert.equal(commandText({ args: 'sleep 700' }), 'sleep 700');
+});
+
+test('parseLsofFiles lists every file per pid', () => {
+  const files = parseLsofFiles('p10\nn/h/.codex/a.jsonl\nn/h/.codex/b.lock\np11\nn/dev/null\n');
+  assert.deepEqual(files.get(10), ['/h/.codex/a.jsonl', '/h/.codex/b.lock']);
+  assert.deepEqual(files.get(11), ['/dev/null']);
 });

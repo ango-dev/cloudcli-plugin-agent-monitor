@@ -133,7 +133,7 @@ test('snapshot attributes agents and shells to the process that runs them', asyn
     assert.equal(snapshot.supported, true);
     assert.equal(snapshot.home, '/h');
     assert.deepEqual(snapshot.processes.map((proc) => [proc.pid, proc.status]), [[P1.pid, 'background'], [P2.pid, 'working']]);
-    assert.deepEqual(snapshot.summary, { processes: 2, background: 1, working: 1, runningAgents: 5, workflows: 0, shells: 4 });
+    assert.deepEqual(snapshot.summary, { processes: 2, background: 1, working: 1, runningAgents: 5, workflows: 0, shells: 4, byAgent: { claude: 2, codex: 0, antigravity: 0 } });
     assert.deepEqual(snapshot.processes.map((proc) => proc.workflows), [[], []]);
 
     const [old, current] = snapshot.processes;

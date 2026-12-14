@@ -2,11 +2,13 @@
   "name": "cloudcli-plugin-agent-monitor",
   "version": "0.1.0",
   "private": true,
-  "description": "CloudCLI tab plugin that shows running Claude Code processes, background subagents and shells, and stops them",
+  "description": "CloudCLI tab plugin that shows running Claude Code, Codex and Antigravity processes, their background agents and commands, and stops them",
   "keywords": [
     "cloudcli",
     "cloudcli-plugin",
     "claude-code",
+    "codex",
+    "antigravity",
     "subagents",
     "monitoring"
   ],

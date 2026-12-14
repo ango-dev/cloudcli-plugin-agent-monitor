@@ -1,9 +1,10 @@
-// Builds the status snapshot: Claude Code processes, their sessions, subagents and shells.
+// Builds the status snapshot: Claude Code, Codex and Antigravity processes, their sessions, subagents and shells.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { createAgentCollector } from './agents.js';
 import * as procs from './processes.js';
 import {
   TranscriptIndex,
@@ -212,6 +213,9 @@ export function createCollector(options = {}) {
     listProcesses: procs.listProcesses,
     readStdoutTargets: procs.readStdoutTargets,
     readCwd: procs.readCwd,
+    readOpenFiles: procs.readOpenFiles,
+    readSessionId: procs.readSessionId,
+    hostMarker: HOST_MARKER,
     configDir: claudeConfigDir(),
     hostPid: Number(process.env.AGENT_MONITOR_HOST_PID) || process.ppid,
     platform: process.platform,
@@ -223,6 +227,8 @@ export function createCollector(options = {}) {
   const caches = { thread: new Map(), head: new Map(), meta: new Map(), journal: new Map() };
   const workflowNames = new Map();
   const transcriptPaths = new Map();
+  const others = createAgentCollector(deps);
+  let lastByPid = new Map();
 
   // Memoizes `compute` per file until `version` changes.
   const memo = (cache, file, version, compute, now) => {
@@ -395,11 +401,7 @@ export function createCollector(options = {}) {
 
     const all = await deps.listProcesses(now);
     const byPid = new Map(all.map((proc) => [proc.pid, proc]));
-    const children = new Map();
-    for (const proc of all) {
-      if (!children.has(proc.ppid)) children.set(proc.ppid, []);
-      children.get(proc.ppid).push(proc);
-    }
+    const children = procs.childrenByParent(all);
     const claudes = all.filter((proc) => !proc.zombie && procs.isClaudeProcess(proc));
 
     const shellsByOwner = new Map(
@@ -492,6 +494,7 @@ export function createCollector(options = {}) {
         else if (running.length || runningRuns.length || shells.length) status = 'background';
 
         output.push({
+          agent: 'claude',
           pid: proc.pid,
           ppid: proc.ppid,
           startedAt: proc.startedAt,
@@ -517,9 +520,15 @@ export function createCollector(options = {}) {
       }
     }
 
+    const scan = { all, byPid, children, now, includeFinished };
+    output.push(...(await others.collectCodex(scan)), ...(await others.collectAntigravity(scan)));
+    output.push(...others.leftBehind(output, byPid, children));
+    lastByPid = byPid;
+
     output.sort((a, b) => (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || (b.startedAt ?? 0) - (a.startedAt ?? 0));
 
     index.prune(CACHE_IDLE_MS, now);
+    others.prune(now);
     for (const cache of Object.values(caches)) {
       for (const [file, hit] of cache) if (now - hit.touched > CACHE_IDLE_MS) cache.delete(file);
     }
@@ -527,7 +536,10 @@ export function createCollector(options = {}) {
     return { ...base, supported: true, processes: output, summary: summarize(output) };
   }
 
-  return { snapshot, deps };
+  /** True when `proc` is a command an exited Codex or Antigravity process left running, as last seen. */
+  const isLeftBehind = (proc, byPid = lastByPid) => others.isLeftBehind(proc, byPid);
+
+  return { snapshot, deps, isLeftBehind };
 }
 
 /** A workflow run as sent to the UI: finished agents only when asked for. */
@@ -552,13 +564,17 @@ function mergeNotifications(states) {
 }
 
 function emptySummary() {
-  return { processes: 0, background: 0, working: 0, runningAgents: 0, workflows: 0, shells: 0 };
+  return { processes: 0, background: 0, working: 0, runningAgents: 0, workflows: 0, shells: 0, byAgent: { claude: 0, codex: 0, antigravity: 0 } };
 }
 
 function summarize(processes) {
   const summary = emptySummary();
   for (const proc of processes) {
-    summary.processes += 1;
+    // A card for commands an exited agent left behind is not a process of its own.
+    if (!proc.orphan) {
+      summary.processes += 1;
+      if (proc.agent in summary.byAgent) summary.byAgent[proc.agent] += 1;
+    }
     if (proc.status === 'background') summary.background += 1;
     if (proc.status === 'working') summary.working += 1;
     const runningRuns = proc.workflows.filter((run) => run.state === 'running');

@@ -6,6 +6,11 @@ Notable changes to Agent Monitor. The format follows [Keep a Changelog](https://
 
 ### Added
 
+- Codex: `codex app-server` processes (one per CloudCLI turn), `codex exec` and the terminal UI, with the thread's project, last prompt, model and version from the rollout Codex has open, the tool call its turn is waiting on, its sub-agents with their nickname and current call, and the commands it runs, as background command sessions or as the call a thread waits on. Codex's MCP servers are left out. Stop sends Codex `SIGTERM`, on which it records the turn as interrupted and stops its commands, and then stops anything below it that survived.
+- Antigravity: `agy acp` turns with their project, whether permissions are bypassed, and the commands and processes agy started. Stop signals agy's process group, as CloudCLI does.
+- Commands a Codex or Antigravity process left running when it exited, under a *Left running by* card for its session, stoppable while they keep the pid and start time they had.
+- The agent's CloudCLI name and logo on every card, a filter by agent when more than one is running, and *This chat* / *This project* tags for the session and project open in CloudCLI.
+
 - Workflows started with the Workflow tool, under each process: the run's name, how many of its agents have finished, and its running agents with their label, phase and current tool call. A session whose turn has ended while a workflow runs is now *Background* instead of *Idle*, workflow agents count in *Agents running*, and their shells show as their tool calls.
 
 ### Fixed
@@ -14,6 +19,8 @@ Notable changes to Agent Monitor. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- Motion follows the host's tokens (`--motion-ease`, `--motion-spring`, `--motion-fast`, `--motion-base`): new cards, rows and notices animate in once, buttons give under the pointer, and nothing animates with reduced motion. Keyboard focus stays on the same button across refreshes, and the header is more compact on phones.
+- The empty state, subtitle and stop hints name all three agents, and Codex and Antigravity cards call their shells *Commands*.
 - The tab takes its colours, fonts (Geist and Geist Mono) and corner radius from the CloudCLI host's theme variables, with built-in fallbacks for hosts that lack them. Status colours were retuned to sit on those backgrounds in both themes.
 - The tab is called **Agents** in CloudCLI's tab bar and in its own header.
 - The header is laid out like CloudCLI's built-in Browser tab: a bar with the tab's icon, title and subtitle, an icon-only refresh button, and a strip below it with the counts and the last update. It stays in place while the list scrolls, and notices appear under it as full-width bars.
