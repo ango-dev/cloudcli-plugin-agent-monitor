@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { stopThroughHost, stopsThroughHost } from '../ui/index.js';
+import { hostSessionsByPid, stopThroughHost, stopsThroughHost } from '../ui/index.js';
 
 const claudeTurn = { agent: 'claude', origin: 'cloudcli', sessionId: 'claude-session-1', pid: 4100, status: 'working', shells: [] };
 const codexTurn = { agent: 'codex', origin: 'cloudcli', sessionId: 'codex-thread-1', pid: 4200, status: 'working', shells: [] };
@@ -88,4 +88,19 @@ test('a refusal or failure from CloudCLI is reported, not overridden by a signal
     const answer = { ok: false, status, sessionId: 'app-1', error: `${status}!` };
     assert.deepEqual(await stopThroughHost(fakeHost(answer), claudeTurn, backgroundShell), answer);
   }
+});
+
+// agy keeps no session id the tab could read; CloudCLI names the session for its pid.
+test('an agent CloudCLI lists by pid is stopped through CloudCLI, by its CloudCLI session', async () => {
+  const host = fakeHost();
+  const agyTurn = { agent: 'antigravity', origin: 'cloudcli', sessionId: null, pid: 4300, status: 'working', shells: [] };
+  const running = [{ sessionId: 'app-agy', provider: 'antigravity', providerSessionId: 'agy-1', processIds: [4300] }];
+  const sessions = hostSessionsByPid(running);
+  assert.equal(stopsThroughHost(host, agyTurn, null, sessions), true);
+  assert.deepEqual(await stopThroughHost(host, agyTurn, null, sessions), { ok: true, status: 'stopped', sessionId: 'app-1' });
+  assert.deepEqual(host.calls, [['stopSession', 'app-agy', { provider: 'antigravity' }]]);
+  // Its commands have no task to stop: they are signalled.
+  assert.equal(await stopThroughHost(host, agyTurn, { pid: 4301, taskId: null }, sessions), null);
+  // Without the listing (an older CloudCLI) it is signalled, as before.
+  assert.equal(stopsThroughHost(host, agyTurn, null, hostSessionsByPid(undefined)), false);
 });

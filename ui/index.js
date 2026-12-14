@@ -464,18 +464,40 @@ function displayPath(text, cwd, home) {
 // Host answers after which the tab signals the process instead: CloudCLI has nothing of its own to stop there.
 const SIGNAL_INSTEAD = new Set(['not_running', 'not_found']);
 
-/** The CloudCLI session a card belongs to, or null: Claude Code and Codex work CloudCLI started, with a session id. */
-function cloudcliSession(proc) {
-  if (!proc || proc.orphan || proc.origin !== 'cloudcli' || !proc.sessionId) return null;
+/**
+ * CloudCLI's running sessions (the host's `listRunningSessions()`) by the pid of each agent process CloudCLI started
+ * for them: `pid → { sessionId, provider }`. Empty for a host without the listing.
+ */
+export function hostSessionsByPid(running) {
+  const byPid = new Map();
+  for (const entry of Array.isArray(running) ? running : []) {
+    if (!entry || typeof entry.sessionId !== 'string' || typeof entry.provider !== 'string') continue;
+    for (const pid of Array.isArray(entry.processIds) ? entry.processIds : []) {
+      if (Number.isInteger(pid) && pid > 0) byPid.set(pid, { sessionId: entry.sessionId, provider: entry.provider });
+    }
+  }
+  return byPid;
+}
+
+/**
+ * The CloudCLI session a card belongs to, or null: a process CloudCLI lists for one of its sessions (any agent, agy
+ * included), else Claude Code and Codex work CloudCLI started, with a session id.
+ */
+function cloudcliSession(proc, hostSessions = null) {
+  if (!proc || proc.orphan) return null;
+  const listed = proc.pid ? hostSessions?.get(proc.pid) : null;
+  if (listed) return listed;
+  if (proc.origin !== 'cloudcli' || !proc.sessionId) return null;
   return proc.agent === 'claude' || proc.agent === 'codex' ? { sessionId: proc.sessionId, provider: proc.agent } : null;
 }
 
 /**
  * Whether Stop on this card or shell goes through CloudCLI: the host offers the action (CloudCLI hosts that predate
- * it lack the function) and the item is a CloudCLI session's turn, or one of its background tasks.
+ * it lack the function) and the item is a CloudCLI session's turn, or one of its background tasks. `hostSessions` is
+ * `hostSessionsByPid` of the host's running sessions.
  */
-export function stopsThroughHost(api, proc, shell = null) {
-  if (!cloudcliSession(proc)) return false;
+export function stopsThroughHost(api, proc, shell = null, hostSessions = null) {
+  if (!cloudcliSession(proc, hostSessions)) return false;
   if (shell) return Boolean(shell.taskId) && typeof api?.stopBackgroundTask === 'function';
   return typeof api?.stopSession === 'function';
 }
@@ -486,9 +508,9 @@ export function stopsThroughHost(api, proc, shell = null) {
  * a process that died. Returns the host's result, or null when the tab should signal instead: the item is not a
  * CloudCLI session's, the host lacks the action, or CloudCLI has no such running turn or task.
  */
-export async function stopThroughHost(api, proc, shell = null) {
-  if (!stopsThroughHost(api, proc, shell)) return null;
-  const { sessionId, provider } = cloudcliSession(proc);
+export async function stopThroughHost(api, proc, shell = null, hostSessions = null) {
+  if (!stopsThroughHost(api, proc, shell, hostSessions)) return null;
+  const { sessionId, provider } = cloudcliSession(proc, hostSessions);
   let result;
   try {
     result = shell
@@ -517,9 +539,9 @@ function protectedTag(view) {
   return `<span class="am-tag" title="${escapeHtml(t.runsCloudcliHint)}">${escapeHtml(t.runsCloudcli)}</span>`;
 }
 
-/** Whether a card is for work CloudCLI did not start. */
+/** Whether a card is for work CloudCLI did not start (and CloudCLI does not list as one of its sessions). */
 function notFromCloudcli(view, proc) {
-  return !proc.orphan && proc.origin !== 'cloudcli';
+  return !proc.orphan && proc.origin !== 'cloudcli' && !cloudcliSession(proc, view.state.hostSessions);
 }
 
 function stopButton(view, kind, rawPid) {
@@ -654,7 +676,8 @@ function shellItem(view, proc, shell, agentNames) {
   const command = String(shell.command || '');
   const firstLine = command.split('\n').find((line) => line.trim()) || command;
   const confirming = view.state.confirm?.key === `shell:${shell.pid}`;
-  const baseHint = stopsThroughHost(view.api, proc, shell) ? t.stopTaskHint : t.stopShellHint;
+  const hostSessions = view.state.hostSessions;
+  const baseHint = stopsThroughHost(view.api, proc, shell, hostSessions) ? t.stopTaskHint : t.stopShellHint;
   const hint = notFromCloudcli(view, proc) ? `${t.notFromCloudcliHint} ${baseHint}` : baseHint;
   return `
     <li class="am-item${enter(view, `shell:${shell.pid}`)}">
@@ -755,7 +778,7 @@ function processCard(view, proc, home) {
         ${proc.pid ? (proc.protected ? protectedTag(view) : stopButton(view, 'process', proc.pid)) : ''}
       </div>
       ${proc.orphan ? `<div class="am-hint">${escapeHtml(t.leftBehindHint(proc.ownerPid))}</div>` : ''}
-      ${confirming ? `<div class="am-hint">${escapeHtml(`${notFromCloudcli(view, proc) ? `${t.notFromCloudcliHint} ` : ''}${proc.status === 'working' && stopsThroughHost(view.api, proc) ? t.stopTurnHint : t.stopHint[agent] ?? t.stopProcessHint}`)}</div>` : ''}
+      ${confirming ? `<div class="am-hint">${escapeHtml(`${notFromCloudcli(view, proc) ? `${t.notFromCloudcliHint} ` : ''}${proc.status === 'working' && stopsThroughHost(view.api, proc, null, state.hostSessions) ? t.stopTurnHint : t.stopHint[agent] ?? t.stopProcessHint}`)}</div>` : ''}
       ${turnActivity ? `<div class="am-line am-now"><span class="am-label">${escapeHtml(t.now)}</span><span class="am-activity">${turnActivity}</span></div>` : ''}
       ${proc.lastPrompt && (proc.title || proc.orphan) ? `<div class="am-prompt" title="${escapeHtml(proc.lastPrompt)}"><b>${escapeHtml(t.lastPrompt)}</b>${escapeHtml(clip(proc.lastPrompt, 300))}</div>` : ''}
       ${proc.sessionId && !proc.transcriptFound ? `<div class="am-warn">${escapeHtml(t.noTranscript)}</div>` : ''}
@@ -864,8 +887,13 @@ async function refresh(view) {
   }
   view.inflight = (async () => {
     try {
+      // Which CloudCLI session each agent process belongs to (hosts without the listing: none).
+      const running = typeof view.api.listRunningSessions === 'function'
+        ? view.api.listRunningSessions().catch(() => [])
+        : Promise.resolve([]);
       const data = await view.api.rpc('GET', `/status?finished=${view.state.showFinished ? 1 : 0}`);
       if (data?.error) throw new Error(data.error);
+      view.state.hostSessions = hostSessionsByPid(await running);
       view.state.data = data;
       view.state.error = null;
       view.state.fetchedAt = Date.now();
@@ -939,7 +967,7 @@ async function onStop(view, kind, pid) {
     const { proc, shell } = findStopTarget(state.data, kind, pid);
     // A process CloudCLI runs under is never signalled, even from a stale view.
     if ((shell ?? proc)?.protected) throw new Error(view.t.runsCloudcliHint);
-    const hosted = await stopThroughHost(view.api, proc, shell);
+    const hosted = await stopThroughHost(view.api, proc, shell, state.hostSessions);
     if (hosted) {
       if (hosted.ok) showNotice(view, 'ok', shell ? view.t.stoppedTask(shell.taskId) : view.t.stoppedTurn);
       else showNotice(view, 'error', view.t.stopFailed(hosted.error || hosted.status || 'unknown error'));
@@ -989,7 +1017,7 @@ export function mount(container, api) {
     lastHtml: '',
     seen: new Set(),
     keys: new Set(),
-    state: { data: null, error: null, fetchedAt: null, showFinished, filter, confirm: null, stopping: new Set(), notice: null },
+    state: { data: null, hostSessions: new Map(), error: null, fetchedAt: null, showFinished, filter, confirm: null, stopping: new Set(), notice: null },
   };
 
   view.onClick = (event) => {

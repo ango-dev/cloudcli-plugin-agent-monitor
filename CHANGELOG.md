@@ -6,6 +6,7 @@ Notable changes to Agent Monitor. The format follows [Keep a Changelog](https://
 
 ### Added
 
+- Antigravity turns CloudCLI started stop through CloudCLI too: the host's `listRunningSessions()` names the CloudCLI session of each agent process it started, by pid, so Stop on an `agy acp` card uses `stopSession` and the chat records a stop instead of "agy stopped unexpectedly". Hosts without it are signalled as before.
 - Processes CloudCLI runs under (its server, and for example a terminal Claude Code session that started it) show *Runs CloudCLI* instead of Stop, and the backend refuses to signal them. Cards for work CloudCLI did not start are tagged *Not started by CloudCLI*, and their confirmation says so.
 - Stop on a turn CloudCLI started (Claude Code or Codex) goes through CloudCLI's own stop, the host's `stopSession`, so the chat records a stopped turn instead of an error; Stop on a shell that is one of that session's background tasks uses the host's `stopBackgroundTask`. The tab feature-detects both and signals as before for work started elsewhere, for Antigravity, when CloudCLI has no such turn or task running, and on CloudCLI versions without them. A refusal or failure from CloudCLI is shown and no signal is sent. The confirmation hint says which of the two will happen.
 
